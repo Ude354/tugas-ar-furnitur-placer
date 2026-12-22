@@ -8,84 +8,38 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: #0f172a;
-      color: #f8fafc;
+      width: 100%; height: 100%; overflow: hidden;
+      font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc;
       touch-action: none;
     }
-
     #ui-overlay {
-      position: fixed;
-      left: 50%;
-      bottom: 24px;
-      transform: translateX(-50%);
-      z-index: 20;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 10px;
-      width: min(92vw, 420px);
-      pointer-events: none;
+      position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+      z-index: 20; display: flex; flex-direction: column; align-items: center; gap: 10px;
+      width: min(92vw, 420px); pointer-events: none;
     }
-
     .toolbar {
-      pointer-events: auto;
-      display: flex;
-      gap: 8px;
-      padding: 8px;
-      border-radius: 16px;
-      background: rgba(15, 23, 42, 0.82);
-      backdrop-filter: blur(10px);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      pointer-events: auto; display: flex; gap: 8px; padding: 8px; border-radius: 16px;
+      background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(255,255,255,0.15);
     }
-
     button.mode-btn {
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      background: rgba(255, 255, 255, 0.08);
-      color: #e2e8f0;
-      padding: 10px 16px;
-      border-radius: 12px;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
+      border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.08);
+      color: #e2e8f0; padding: 10px 16px; border-radius: 12px; font-weight: 600;
     }
-
-    button.mode-btn.active {
-      background: #22c55e;
-      color: #052e16;
-      border-color: #4ade80;
-    }
-
+    button.mode-btn.active { background: #22c55e; color: #052e16; border-color: #4ade80; }
     button.action-btn {
-      border: 1px solid rgba(248, 113, 113, 0.45);
-      background: rgba(239, 68, 68, 0.22);
-      color: #fecaca;
-      padding: 10px 14px;
-      border-radius: 12px;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
+      border: 1px solid rgba(248,113,113,0.5); background: rgba(239,68,68,0.25);
+      color: #fecaca; padding: 10px 14px; border-radius: 12px; font-weight: 600;
     }
-
     #status-pill {
-      padding: 6px 12px;
-      border-radius: 999px;
-      font-size: 12px;
-      background: rgba(15, 23, 42, 0.8);
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 6px 12px; border-radius: 999px; font-size: 12px;
+      background: rgba(15,23,42,0.85); border: 1px solid rgba(255,255,255,0.15);
       text-align: center;
-      max-width: 100%;
-      word-break: break-word;
     }
   </style>
 </head>
 <body>
   <div id="ui-overlay">
-    <div id="status-pill">Siap. Masuk AR lalu arahkan kamera ke lantai.</div>
+    <div id="status-pill">Memuat modul Three.js...</div>
     <div class="toolbar">
       <button id="btn-table" class="mode-btn active" type="button">Meja Mini</button>
       <button id="btn-chair" class="mode-btn" type="button">Kursi Mini</button>
@@ -96,8 +50,8 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
-        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
       }
     }
   </script>
@@ -106,69 +60,49 @@
     import * as THREE from 'three';
     import { ARButton } from 'three/addons/webxr/ARButton.js';
 
+    const statusPill = document.getElementById('status-pill');
     const btnTable = document.getElementById('btn-table');
     const btnChair = document.getElementById('btn-chair');
     const btnClear = document.getElementById('btn-clear');
-    const statusPill = document.getElementById('status-pill');
+
+    const setStatus = (m) => { statusPill.textContent = m; };
+    window.addEventListener('error', (e) => setStatus('ERR: ' + e.message));
+    window.addEventListener('unhandledrejection', (e) => setStatus('PROMISE ERR: ' + (e.reason?.message || e.reason)));
 
     let selectedType = 'table';
     let hitTestSource = null;
     let hitTestSourceRequested = false;
-    let isSelecting = false;
+    const placed = [];
+    const anims = [];
 
-    const placedFurniture = [];
-    const spawnAnimations = [];
-
-    const tempPos = new THREE.Vector3();
-    const tempQuat = new THREE.Quaternion();
-    const tempScale = new THREE.Vector3();
-
-    function setStatus(msg) {
-      statusPill.textContent = msg;
+    function setMode(t) {
+      selectedType = t;
+      btnTable.classList.toggle('active', t === 'table');
+      btnChair.classList.toggle('active', t === 'chair');
+      setStatus(`Mode: ${t === 'table' ? 'Meja Mini' : 'Kursi Mini'}`);
     }
-
-    function setMode(type) {
-      selectedType = type;
-      btnTable.classList.toggle('active', type === 'table');
-      btnChair.classList.toggle('active', type === 'chair');
-      setStatus(`Mode: ${type === 'table' ? 'Meja Mini' : 'Kursi Mini'}`);
-    }
-
-    btnTable.addEventListener('click', (e) => {
-      e.stopPropagation();
-      setMode('table');
-    });
-
-    btnChair.addEventListener('click', (e) => {
-      e.stopPropagation();
-      setMode('chair');
-    });
-
+    btnTable.addEventListener('click', (e) => { e.stopPropagation(); setMode('table'); });
+    btnChair.addEventListener('click', (e) => { e.stopPropagation(); setMode('chair'); });
     btnClear.addEventListener('click', (e) => {
       e.stopPropagation();
-      while (placedFurniture.length > 0) {
-        const obj = placedFurniture.pop();
-        scene.remove(obj);
-      }
-      spawnAnimations.length = 0;
-      setStatus('Semua furnitur dihapus.');
+      while (placed.length) scene.remove(placed.pop());
+      anims.length = 0;
+      setStatus('Dihapus.');
     });
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 30);
+    const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 30);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+    renderer.setSize(innerWidth, innerHeight);
     renderer.xr.enabled = true;
     document.body.appendChild(renderer.domElement);
 
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x475569, 1.4);
-    scene.add(hemiLight);
-
-    const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
-    dirLight.position.set(1.5, 3, 1.5);
-    scene.add(dirLight);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x475569, 1.4));
+    const dir = new THREE.DirectionalLight(0xffffff, 1.5);
+    dir.position.set(1.5, 3, 1.5);
+    scene.add(dir);
 
     const arButton = ARButton.createButton(renderer, {
       requiredFeatures: ['hit-test'],
@@ -177,163 +111,107 @@
     });
     document.body.appendChild(arButton);
 
-    // Reticle cincin hijau terang
-    const reticle = new THREE.Group();
-    const ring = new THREE.Mesh(
+    const reticle = new THREE.Mesh(
       new THREE.RingGeometry(0.11, 0.145, 48).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0x00ff66, side: THREE.DoubleSide })
     );
-    const dot = new THREE.Mesh(
-      new THREE.CircleGeometry(0.018, 24).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x86efac, side: THREE.DoubleSide })
-    );
-    reticle.add(ring, dot);
     reticle.matrixAutoUpdate = false;
     reticle.visible = false;
     scene.add(reticle);
 
-    function createMiniTable() {
-      const group = new THREE.Group();
-      const topMat = new THREE.MeshStandardMaterial({ color: 0xb47b44, roughness: 0.6, metalness: 0.05 });
-      const legMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.25 });
-
-      const top = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.032, 32), topMat);
-      top.position.y = 0.24;
-      group.add(top);
-
-      const legGeo = new THREE.BoxGeometry(0.026, 0.23, 0.026);
-      for (const [x, z] of [[-0.13, -0.13], [0.13, -0.13], [-0.13, 0.13], [0.13, 0.13]]) {
-        const leg = new THREE.Mesh(legGeo, legMat);
-        leg.position.set(x, 0.115, z);
-        group.add(leg);
+    function makeFurniture() {
+      const g = new THREE.Group();
+      if (selectedType === 'table') {
+        const top = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.24, 0.24, 0.032, 24),
+          new THREE.MeshStandardMaterial({ color: 0xb47b44, roughness: 0.6 })
+        );
+        top.position.y = 0.24;
+        g.add(top);
+        const legGeo = new THREE.BoxGeometry(0.026, 0.23, 0.026);
+        const legMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 });
+        for (const [x, z] of [[-0.13,-0.13],[0.13,-0.13],[-0.13,0.13],[0.13,0.13]]) {
+          const leg = new THREE.Mesh(legGeo, legMat);
+          leg.position.set(x, 0.115, z);
+          g.add(leg);
+        }
+      } else {
+        const seatMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.5 });
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.028, 0.18), seatMat);
+        seat.position.y = 0.15;
+        g.add(seat);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.15, 0.024), seatMat);
+        back.position.set(0, 0.235, -0.078);
+        g.add(back);
+        const legGeo = new THREE.CylinderGeometry(0.012, 0.01, 0.15, 12);
+        const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
+        for (const [x, z] of [[-0.07,-0.07],[0.07,-0.07],[-0.07,0.07],[0.07,0.07]]) {
+          const leg = new THREE.Mesh(legGeo, legMat);
+          leg.position.set(x, 0.075, z);
+          g.add(leg);
+        }
       }
-      return group;
+      return g;
     }
 
-    function createMiniChair() {
-      const group = new THREE.Group();
-      const seatMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.5, metalness: 0.1 });
-      const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.2 });
-
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.028, 0.18), seatMat);
-      seat.position.y = 0.15;
-      group.add(seat);
-
-      const back = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.15, 0.024), seatMat);
-      back.position.set(0, 0.235, -0.078);
-      group.add(back);
-
-      const legGeo = new THREE.CylinderGeometry(0.012, 0.01, 0.15, 16);
-      for (const [x, z] of [[-0.07, -0.07], [0.07, -0.07], [-0.07, 0.07], [0.07, 0.07]]) {
-        const leg = new THREE.Mesh(legGeo, legMat);
-        leg.position.set(x, 0.075, z);
-        group.add(leg);
-      }
-      return group;
-    }
-
-    function easeOutBack(t) {
-      const c1 = 1.70158;
-      const c3 = c1 + 1;
-      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
-    }
-
+    const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3();
     const controller = renderer.xr.getController(0);
     controller.addEventListener('select', () => {
-      if (isSelecting) return;
-      isSelecting = true;
-
-      try {
-        if (!reticle.visible) {
-          setStatus('Reticle belum muncul. Gerakkan HP ke lantai bertekstur.');
-          return;
-        }
-
-        const item = selectedType === 'table' ? createMiniTable() : createMiniChair();
-        reticle.matrix.decompose(tempPos, tempQuat, tempScale);
-
-        item.position.copy(tempPos);
-        item.quaternion.copy(tempQuat);
-        item.scale.set(0.001, 0.001, 0.001);
-
-        scene.add(item);
-        placedFurniture.push(item);
-        spawnAnimations.push({ obj: item, elapsed: 0, duration: 0.45 });
-
-        setStatus(`${selectedType === 'table' ? 'Meja Mini' : 'Kursi Mini'} diletakkan (Total: ${placedFurniture.length})`);
-      } catch (err) {
-        setStatus('Error saat spawn: ' + err.message);
-      } finally {
-        setTimeout(() => { isSelecting = false; }, 120);
+      const obj = makeFurniture();
+      if (reticle.visible) {
+        reticle.matrix.decompose(pos, quat, scl);
+        obj.position.copy(pos);
+        obj.quaternion.copy(quat);
+        setStatus(`${selectedType === 'table' ? 'Meja' : 'Kursi'} di lantai (total ${placed.length + 1})`);
+      } else {
+        // Fallback 1.2m di depan kamera jika lantai belum terdeteksi
+        obj.position.set(0, -0.25, -1.2).applyMatrix4(camera.matrixWorld);
+        setStatus(`Fallback spawn (reticle off) total ${placed.length + 1}`);
       }
+      obj.scale.setScalar(0.01);
+      scene.add(obj);
+      placed.push(obj);
+      anims.push({ obj, t: 0, d: 0.4 });
     });
     scene.add(controller);
 
+    setStatus('Siap. Ketuk tombol AR di bawah.');
+
     const clock = new THREE.Clock();
-
-    renderer.setAnimationLoop((timestamp, frame) => {
-      try {
-        const dt = Math.min(clock.getDelta(), 0.1);
-
-        if (frame) {
-          const session = renderer.xr.getSession();
-          const refSpace = renderer.xr.getReferenceSpace();
-
-          if (session && !hitTestSourceRequested) {
-            hitTestSourceRequested = true;
-            session.requestReferenceSpace('viewer')
-              .then((viewerSpace) => session.requestHitTestSource({ space: viewerSpace }))
-              .then((source) => {
-                hitTestSource = source;
-              })
-              .catch((err) => {
-                setStatus('Hit-test tidak aktif: ' + err.message);
-              });
-
-            session.addEventListener('end', () => {
-              hitTestSourceRequested = false;
-              hitTestSource = null;
-              reticle.visible = false;
-              setStatus('Sesi AR berakhir.');
-            });
-          }
-
-          if (hitTestSource && refSpace) {
-            const results = frame.getHitTestResults(hitTestSource);
-            if (results && results.length > 0) {
-              const pose = results[0].getPose(refSpace);
-              if (pose) {
-                reticle.visible = true;
-                reticle.matrix.fromArray(pose.transform.matrix);
-              }
-            } else {
-              reticle.visible = false;
-            }
+    renderer.setAnimationLoop((_, frame) => {
+      const dt = Math.min(clock.getDelta(), 0.1);
+      if (frame) {
+        const session = renderer.xr.getSession();
+        const refSpace = renderer.xr.getReferenceSpace();
+        if (session && !hitTestSourceRequested) {
+          hitTestSourceRequested = true;
+          session.requestReferenceSpace('viewer')
+            .then((vs) => session.requestHitTestSource({ space: vs }))
+            .then((src) => { hitTestSource = src; })
+            .catch((err) => setStatus('HitTest err: ' + err.message));
+          session.addEventListener('end', () => {
+            hitTestSourceRequested = false; hitTestSource = null; reticle.visible = false;
+          });
+        }
+        if (hitTestSource && refSpace) {
+          const hits = frame.getHitTestResults(hitTestSource);
+          if (hits.length > 0) {
+            const pose = hits[0].getPose(refSpace);
+            if (pose) { reticle.visible = true; reticle.matrix.fromArray(pose.transform.matrix); }
+          } else {
+            reticle.visible = false;
           }
         }
-
-        for (let i = spawnAnimations.length - 1; i >= 0; i--) {
-          const anim = spawnAnimations[i];
-          anim.elapsed += dt;
-          const p = Math.min(anim.elapsed / anim.duration, 1);
-          const s = Math.max(0.001, easeOutBack(p));
-          anim.obj.scale.set(s, s, s);
-          if (p >= 1) {
-            anim.obj.scale.set(1, 1, 1);
-            spawnAnimations.splice(i, 1);
-          }
-        }
-
-        renderer.render(scene, camera);
-      } catch (err) {
-        setStatus('Render error: ' + err.message);
       }
-    });
-
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
+      for (let i = anims.length - 1; i >= 0; i--) {
+        const a = anims[i];
+        a.t += dt;
+        const p = Math.min(a.t / a.d, 1);
+        const s = 1 - Math.pow(1 - p, 3);
+        a.obj.scale.setScalar(Math.max(0.01, s));
+        if (p >= 1) anims.splice(i, 1);
+      }
+      renderer.render(scene, camera);
     });
   </script>
 </body>

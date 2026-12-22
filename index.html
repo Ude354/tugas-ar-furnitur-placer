@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>WebXR Mini Furniture AR</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+    }
+
+    #ui-overlay {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      width: min(92vw, 420px);
+      pointer-events: none;
+    }
+
+    .toolbar {
+      pointer-events: auto;
+      display: flex;
+      gap: 8px;
+      padding: 8px;
+      border-radius: 16px;
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    }
+
+    button.mode-btn {
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.08);
+      color: #e2e8f0;
+      padding: 10px 16px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    button.mode-btn.active {
+      background: #22c55e;
+      color: #052e16;
+      border-color: #4ade80;
+    }
+
+    button.action-btn {
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      background: rgba(239, 68, 68, 0.2);
+      color: #fecaca;
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    #status-pill {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="ui-overlay">
+    <div id="status-pill">Arahkan kamera ke lantai lalu ketuk layar untuk menempatkan furnitur.</div>
+    <div class="toolbar">
+      <button id="btn-table" class="mode-btn active" type="button">Meja Mini</button>
+      <button id="btn-chair" class="mode-btn" type="button">Kursi Mini</button>
+      <button id="btn-clear" class="action-btn" type="button">Hapus</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { ARButton } from 'three/addons/webxr/ARButton.js';
+
+    let camera, scene, renderer;
+    let controller;
+    let reticle;
+    let hitTestSource = null;
+    let hitTestSourceRequested = false;
+
+    let selectedType = 'table'; // 'table' | 'chair'
+    const placedFurniture = [];
+    const animatedSpawns = []; // { object, elapsed, duration }
+
+    // UI Elements
+    const btnTable = document.getElementById('btn-table');
+    const btnChair = document.getElementById('btn-chair');
+    const btnClear = document.getElementById('btn-clear');
+    const statusPill = document.getElementById('status-pill');
+
+    function setMode(type) {
+      selectedType = type;
+      btnTable.classList.toggle('active', type === 'table');
+      btnChair.classList.toggle('active', type === 'chair');
+      statusPill.textContent = `Mode aktif: ${type === 'table' ? 'Meja Mini' : 'Kursi Mini'}`;
+    }
+
+    btnTable.addEventListener('click', () => setMode('table'));
+    btnChair.addEventListener('click', () => setMode('chair'));
+
+    btnClear.addEventListener('click', () => {
+      while (placedFurniture.length > 0) {
+        const obj = placedFurniture.pop();
+        scene.remove(obj);
+      }
+      animatedSpawns.length = 0;
+      statusPill.textContent = 'Semua furnitur dihapus.';
+    });
+
+    init();
+    renderer.setAnimationLoop(render);
+
+    function init() {
+      scene = new THREE.Scene();
+
+      camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.xr.enabled = true;
+      renderer.shadowMap.enabled = true;
+      document.body.appendChild(renderer.domElement);
+
+      // Pencahayaan
+      const hemiLight = new THREE.HemisphereLight(0xffffff, 0x475569, 1.2);
+      hemiLight.position.set(0.5, 1, 0.25);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+      dirLight.position.set(1.5, 3, 1.5);
+      scene.add(dirLight);
+
+      // Tombol ARButton dengan requiredFeatures: ['hit-test']
+      const arButton = ARButton.createButton(renderer, {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['dom-overlay'],
+        domOverlay: { root: document.body }
+      });
+      document.body.appendChild(arButton);
+
+      // Controller & Event select
+      controller = renderer.xr.getController(0);
+      controller.addEventListener('select', onSelect);
+      scene.add(controller);
+
+      // Reticle cincin hijau terang
+      reticle = createReticle();
+      reticle.visible = false;
+      scene.add(reticle);
+
+      window.addEventListener('resize', onWindowResize);
+    }
+
+    function createReticle() {
+      const ringGeo = new THREE.RingGeometry(0.11, 0.145, 48);
+      ringGeo.rotateX(-Math.PI / 2);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x00ff66,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95
+      });
+
+      const group = new THREE.Group();
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      group.add(ring);
+
+      // Titik tengah kecil untuk stabilitas visual
+      const dotGeo = new THREE.CircleGeometry(0.018, 24);
+      dotGeo.rotateX(-Math.PI / 2);
+      const dotMat = new THREE.MeshBasicMaterial({
+        color: 0x86efac,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85
+      });
+      const dot = new THREE.Mesh(dotGeo, dotMat);
+      group.add(dot);
+
+      group.matrixAutoUpdate = false;
+      return group;
+    }
+
+    function createMiniTable() {
+      const group = new THREE.Group();
+
+      const woodMat = new THREE.MeshStandardMaterial({
+        color: 0xb47b44,
+        roughness: 0.65,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0
+      });
+
+      const legMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.5,
+        metalness: 0.25,
+        transparent: true,
+        opacity: 0
+      });
+
+      // Daun meja (silinder tipis)
+      const topGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.032, 32);
+      const top = new THREE.Mesh(topGeo, woodMat);
+      top.position.y = 0.24;
+      group.add(top);
+
+      // 4 kaki meja (kubus/balok)
+      const legGeo = new THREE.BoxGeometry(0.026, 0.23, 0.026);
+      const offsets = [
+        [-0.13, -0.13],
+        [0.13, -0.13],
+        [-0.13, 0.13],
+        [0.13, 0.13]
+      ];
+
+      for (const [x, z] of offsets) {
+        const leg = new THREE.Mesh(legGeo, legMat);
+        leg.position.set(x, 0.115, z);
+        group.add(leg);
+      }
+
+      return group;
+    }
+
+    function createMiniChair() {
+      const group = new THREE.Group();
+
+      const seatMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        roughness: 0.55,
+        metalness: 0.08,
+        transparent: true,
+        opacity: 0
+      });
+
+      const frameMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.5,
+        metalness: 0.2,
+        transparent: true,
+        opacity: 0
+      });
+
+      // Dudukan (kubus pipih)
+      const seatGeo = new THREE.BoxGeometry(0.18, 0.028, 0.18);
+      const seat = new THREE.Mesh(seatGeo, seatMat);
+      seat.position.y = 0.15;
+      group.add(seat);
+
+      // Sandaran (kubus)
+      const backGeo = new THREE.BoxGeometry(0.18, 0.15, 0.024);
+      const back = new THREE.Mesh(backGeo, seatMat);
+      back.position.set(0, 0.235, -0.078);
+      group.add(back);
+
+      // 4 kaki (silinder)
+      const legGeo = new THREE.CylinderGeometry(0.012, 0.01, 0.15, 16);
+      const offsets = [
+        [-0.07, -0.07],
+        [0.07, -0.07],
+        [-0.07, 0.07],
+        [0.07, 0.07]
+      ];
+
+      for (const [x, z] of offsets) {
+        const leg = new THREE.Mesh(legGeo, frameMat);
+        leg.position.set(x, 0.075, z);
+        group.add(leg);
+      }
+
+      return group;
+    }
+
+    function triggerSpawnAnimation(object, duration = 0.45) {
+      object.scale.set(0, 0, 0);
+      animatedSpawns.push({ object, elapsed: 0, duration });
+    }
+
+    function easeOutBack(t) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    }
+
+    function updateSpawnAnimations(dt) {
+      for (let i = animatedSpawns.length - 1; i >= 0; i--) {
+        const item = animatedSpawns[i];
+        item.elapsed += dt;
+        const progress = Math.min(item.elapsed / item.duration, 1);
+
+        const scaleVal = Math.max(0, easeOutBack(progress));
+        item.object.scale.set(scaleVal, scaleVal, scaleVal);
+
+        // Fade-in pada material anak objek
+        item.object.traverse((child) => {
+          if (child.isMesh && child.material) {
+            child.material.opacity = progress;
+          }
+        });
+
+        if (progress >= 1) {
+          item.object.scale.set(1, 1, 1);
+          animatedSpawns.splice(i, 1);
+        }
+      }
+    }
+
+    function onSelect() {
+      if (!reticle.visible) return;
+
+      const furniture = selectedType === 'table' ? createMiniTable() : createMiniChair();
+
+      // Ambil posisi & rotasi dari reticle
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      reticle.matrix.decompose(pos, quat, scale);
+
+      furniture.position.copy(pos);
+      furniture.quaternion.copy(quat);
+
+      scene.add(furniture);
+      placedFurniture.push(furniture);
+      triggerSpawnAnimation(furniture, 0.45);
+
+      statusPill.textContent = `${selectedType === 'table' ? 'Meja Mini' : 'Kursi Mini'} ditempatkan (Total: ${placedFurniture.length})`;
+    }
+
+    let lastTime = performance.now();
+
+    function render(timestamp, frame) {
+      const now = timestamp || performance.now();
+      const dt = Math.min((now - lastTime) / 1000, 0.1);
+      lastTime = now;
+
+      if (frame) {
+        const referenceSpace = renderer.xr.getReferenceSpace();
+        const session = renderer.xr.getSession();
+
+        if (!hitTestSourceRequested && session) {
+          session.requestReferenceSpace('viewer').then((viewerSpace) => {
+            session.requestHitTestSource({ space: viewerSpace }).then((source) => {
+              hitTestSource = source;
+            });
+          });
+
+          session.addEventListener('end', () => {
+            hitTestSourceRequested = false;
+            hitTestSource = null;
+            reticle.visible = false;
+          });
+
+          hitTestSourceRequested = true;
+        }
+
+        if (hitTestSource) {
+          const hitTestResults = frame.getHitTestResults(hitTestSource);
+
+          if (hitTestResults.length > 0) {
+            const hit = hitTestResults[0];
+            const pose = hit.getPose(referenceSpace);
+
+            reticle.visible = true;
+            reticle.matrix.fromArray(pose.transform.matrix);
+          } else {
+            reticle.visible = false;
+          }
+        }
+      }
+
+      updateSpawnAnimations(dt);
+      renderer.render(scene, camera);
+    }
+
+    function onWindowResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+  </script>
+</body>
+</html>

@@ -110,9 +110,8 @@
 
     let selectedType = 'table'; // 'table' | 'chair'
     const placedFurniture = [];
-    const animatedSpawns = []; // { object, elapsed, duration }
+    const animatedSpawns = [];
 
-    // UI Elements
     const btnTable = document.getElementById('btn-table');
     const btnChair = document.getElementById('btn-chair');
     const btnClear = document.getElementById('btn-clear');
@@ -142,26 +141,22 @@
 
     function init() {
       scene = new THREE.Scene();
-
       camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
 
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.xr.enabled = true;
-      renderer.shadowMap.enabled = true;
       document.body.appendChild(renderer.domElement);
 
-      // Pencahayaan
-      const hemiLight = new THREE.HemisphereLight(0xffffff, 0x475569, 1.2);
+      const hemiLight = new THREE.HemisphereLight(0xffffff, 0x475569, 1.4);
       hemiLight.position.set(0.5, 1, 0.25);
       scene.add(hemiLight);
 
-      const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+      const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
       dirLight.position.set(1.5, 3, 1.5);
       scene.add(dirLight);
 
-      // Tombol ARButton dengan requiredFeatures: ['hit-test']
       const arButton = ARButton.createButton(renderer, {
         requiredFeatures: ['hit-test'],
         optionalFeatures: ['dom-overlay'],
@@ -169,12 +164,10 @@
       });
       document.body.appendChild(arButton);
 
-      // Controller & Event select
       controller = renderer.xr.getController(0);
       controller.addEventListener('select', onSelect);
       scene.add(controller);
 
-      // Reticle cincin hijau terang
       reticle = createReticle();
       reticle.visible = false;
       scene.add(reticle);
@@ -194,10 +187,8 @@
       });
 
       const group = new THREE.Group();
-      const ring = new THREE.Mesh(ringGeo, ringMat);
-      group.add(ring);
+      group.add(new THREE.Mesh(ringGeo, ringMat));
 
-      // Titik tengah kecil untuk stabilitas visual
       const dotGeo = new THREE.CircleGeometry(0.018, 24);
       dotGeo.rotateX(-Math.PI / 2);
       const dotMat = new THREE.MeshBasicMaterial({
@@ -206,8 +197,7 @@
         transparent: true,
         opacity: 0.85
       });
-      const dot = new THREE.Mesh(dotGeo, dotMat);
-      group.add(dot);
+      group.add(new THREE.Mesh(dotGeo, dotMat));
 
       group.matrixAutoUpdate = false;
       return group;
@@ -232,22 +222,12 @@
         opacity: 0
       });
 
-      // Daun meja (silinder tipis)
-      const topGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.032, 32);
-      const top = new THREE.Mesh(topGeo, woodMat);
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.032, 32), woodMat);
       top.position.y = 0.24;
       group.add(top);
 
-      // 4 kaki meja (kubus/balok)
       const legGeo = new THREE.BoxGeometry(0.026, 0.23, 0.026);
-      const offsets = [
-        [-0.13, -0.13],
-        [0.13, -0.13],
-        [-0.13, 0.13],
-        [0.13, 0.13]
-      ];
-
-      for (const [x, z] of offsets) {
+      for (const [x, z] of [[-0.13, -0.13], [0.13, -0.13], [-0.13, 0.13], [0.13, 0.13]]) {
         const leg = new THREE.Mesh(legGeo, legMat);
         leg.position.set(x, 0.115, z);
         group.add(leg);
@@ -275,28 +255,16 @@
         opacity: 0
       });
 
-      // Dudukan (kubus pipih)
-      const seatGeo = new THREE.BoxGeometry(0.18, 0.028, 0.18);
-      const seat = new THREE.Mesh(seatGeo, seatMat);
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.028, 0.18), seatMat);
       seat.position.y = 0.15;
       group.add(seat);
 
-      // Sandaran (kubus)
-      const backGeo = new THREE.BoxGeometry(0.18, 0.15, 0.024);
-      const back = new THREE.Mesh(backGeo, seatMat);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.15, 0.024), seatMat);
       back.position.set(0, 0.235, -0.078);
       group.add(back);
 
-      // 4 kaki (silinder)
       const legGeo = new THREE.CylinderGeometry(0.012, 0.01, 0.15, 16);
-      const offsets = [
-        [-0.07, -0.07],
-        [0.07, -0.07],
-        [-0.07, 0.07],
-        [0.07, 0.07]
-      ];
-
-      for (const [x, z] of offsets) {
+      for (const [x, z] of [[-0.07, -0.07], [0.07, -0.07], [-0.07, 0.07], [0.07, 0.07]]) {
         const leg = new THREE.Mesh(legGeo, frameMat);
         leg.position.set(x, 0.075, z);
         group.add(leg);
@@ -325,10 +293,14 @@
         const scaleVal = Math.max(0, easeOutBack(progress));
         item.object.scale.set(scaleVal, scaleVal, scaleVal);
 
-        // Fade-in pada material anak objek
         item.object.traverse((child) => {
           if (child.isMesh && child.material) {
             child.material.opacity = progress;
+            if (progress >= 1) {
+              child.material.transparent = false;
+              child.material.depthWrite = true;
+              child.material.needsUpdate = true;
+            }
           }
         });
 
@@ -340,11 +312,13 @@
     }
 
     function onSelect() {
-      if (!reticle.visible) return;
+      if (!reticle.visible) {
+        statusPill.textContent = 'Lantai belum terdeteksi (reticle belum muncul). Gerakkan kamera perlahan.';
+        return;
+      }
 
       const furniture = selectedType === 'table' ? createMiniTable() : createMiniChair();
 
-      // Ambil posisi & rotasi dari reticle
       const pos = new THREE.Vector3();
       const quat = new THREE.Quaternion();
       const scale = new THREE.Vector3();
@@ -375,6 +349,8 @@
           session.requestReferenceSpace('viewer').then((viewerSpace) => {
             session.requestHitTestSource({ space: viewerSpace }).then((source) => {
               hitTestSource = source;
+            }).catch((err) => {
+              statusPill.textContent = 'Hit-test gagal: ' + err.message;
             });
           });
 
@@ -387,15 +363,14 @@
           hitTestSourceRequested = true;
         }
 
-        if (hitTestSource) {
+        if (hitTestSource && referenceSpace) {
           const hitTestResults = frame.getHitTestResults(hitTestSource);
-
           if (hitTestResults.length > 0) {
-            const hit = hitTestResults[0];
-            const pose = hit.getPose(referenceSpace);
-
-            reticle.visible = true;
-            reticle.matrix.fromArray(pose.transform.matrix);
+            const pose = hitTestResults[0].getPose(referenceSpace);
+            if (pose) {
+              reticle.visible = true;
+              reticle.matrix.fromArray(pose.transform.matrix);
+            }
           } else {
             reticle.visible = false;
           }
